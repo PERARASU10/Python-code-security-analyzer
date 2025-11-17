@@ -1,2 +1,9 @@
-
+numpy
+requests
 boto3
+
+
+```
+Like these you need to upload your project requirements.txt file and find any known vulnerablity already there.
+
+```
