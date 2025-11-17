@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Python Security Code Analyzer (SCA + Static)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f4f7f9;
+        }
+        .vulnerability-card {
+            border-left-width: 4px;
+            border-left-style: solid;
+        }
+        
+        #code-display-container {
+            border: 1px solid #d1d5db;
+            border-radius: 0.5rem;
+            overflow: hidden;
+            display: flex;
+        }
+        #line-numbers {
+            background-color: #e5e7eb;
+            color: #6b7280;
+            padding: 0.5rem;
+            text-align: right;
+            user-select: none;
+            line-height: 1.5rem; 
+        }
+        #code-display {
+            flex-grow: 1;
+            padding: 0.5rem;
+            background-color: #f9fafb;
+            line-height: 1.5rem;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .vulnerable-line {
+            background-color: #fee2e2; /* Red-100 */
+            display: block;
+            margin-right: -0.5rem;
+            margin-left: -0.5rem;
+            padding-left: 0.5rem;
+            padding-right: 0.5rem;
+        }
+        .code-line {
+            display: block;
+        }
+        .spinner-small {
+            border: 2px solid rgba(0, 0, 0, 0.1);
+            border-top: 2px solid #6366f1; /* Indigo */
+            border-radius: 50%;
+            width: 1em;
+            height: 1em;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+            vertical-align: middle;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        #secure-fix-code-display {
+            background-color: #f0fdf4; /* Green-50 */
+            border: 1px solid #34d399; /* Green-400 */
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+    <div class="max-w-4xl mx-auto bg-white p-6 md:p-10 rounded-xl shadow-2xl">
+        <h1 class="text-3xl font-bold text-gray-800 mb-2">Python Security Analyzer (SCA + Static)</h1>
+        <p class="text-gray-600 mb-6">
+            Performs Static Code Analysis (SCA) on your code and looks up real-time CVEs for imported packages/requirements.
+        </p>
+
+        <div class="mb-8 p-6 bg-gray-50 border border-gray-200 rounded-xl shadow-inner">
+            <h2 class="text-xl font-bold text-gray-800 mb-3">Requirements File (SCA) Analysis</h2>
+            <p class="text-sm text-gray-600 mb-4">Upload a `requirements.txt` file to get precise CVE reports based on package versions.</p>
+            
+            <div class="flex items-center space-x-4 mb-4">
+                <input type="file" id="requirements-file-input" accept=".txt" class="block w-full text-sm text-gray-900 border border-gray-300 rounded-lg cursor-pointer bg-white focus:outline-none" />
+                <button id="analyze-file-button" 
+                        class="bg-green-600 hover:bg-green-700 text-white font-semibold py-2 px-4 rounded-lg shadow-md transition duration-200 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 disabled:opacity-50">
+                    <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white inline-block hidden" id="file-spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75"= fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    Analyze File
+                </button>
+            </div>
+
+            <div id="file-cve-results" class="mt-4 space-y-4">
+                <p id="file-cve-message" class="text-gray-500 italic text-sm">Upload a file to begin analysis.</p>
+            </div>
+        </div>
+
+        <div class="mb-6">
+            <label for="python-code" class="block text-sm font-medium text-gray-700 mb-2">Or, Paste Python Code for Static Analysis:</label>
+            
+            <textarea id="python-code" rows="8" class="w-full p-4 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 font-mono text-sm resize-none" placeholder="e.g. import os; command = 'ls ' + user_input; os.system(command)"></textarea>
+            
+            <div id="code-display-container" class="mt-4 hidden font-mono text-sm">
+                <div id="line-numbers"></div>
+                <div id="code-display" class="overflow-x-auto"></div>
+            </div>
+        </div>
+
+        
+        <button id="analyze-button" 
+                class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-4 rounded-lg shadow-md transition duration-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50">
+            <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white inline-block hidden" id="spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            Analyze Code
+        </button>
+        
+        <button id="generate-fix-button" 
+                class="w-full mt-4 bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3 px-4 rounded-lg shadow-md transition duration-200 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 disabled:opacity-50 hidden">
+            <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white inline-block hidden" id="fix-spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            Generate Secure Fix
+        </button>
+
+
+        <button id="reset-button" 
+                class="w-full mt-4 bg-gray-500 hover:bg-gray-600 text-white font-semibold py-3 px-4 rounded-lg shadow-md transition duration-200 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 hidden">
+            Scan New Code
+        </button>
+
+        <div id="results-container" class="mt-8">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4">Code Analysis Results</h2>
+            
+            <div id="secure-fix-container" class="mb-6 hidden">
+                <h3 class="text-xl font-semibold text-gray-800 mb-3">✅ Safest Code Version Generated</h3>
+                <div id="secure-fix-code-display" class="font-mono text-sm"></div>
+            </div>
+
+            <div id="cve-analysis-container" class="mb-6 border-b pb-4">
+                <h3 class="text-xl font-semibold text-gray-800 flex items-center mb-3">
+                    Code Import CVE Lookup (SCA)
+                    <span id="cve-spinner" class="spinner-small ml-3 hidden"></span>
+                </h3>
+                <div id="cve-analysis-results" class="space-y-4">
+                    <p id="cve-initial-message" class="text-gray-500 italic text-sm">Scanning dependencies for CVEs...</p>
+                </div>
+            </div>
+            
+            <h3 class="text-xl font-semibold text-gray-800 mb-3">Static Code Weakness (CWE) Findings</h3>
+            <div id="vulnerability-list" class="space-y-4">
+                <p id="initial-message" class="text-gray-500 italic">No analysis performed yet. Click 'Analyze Code' to start.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const codeInput = document.getElementById('python-code');
+        const analyzeButton = document.getElementById('analyze-button');
+        const generateFixButton = document.getElementById('generate-fix-button'); 
+        const resetButton = document.getElementById('reset-button');
+        const resultsContainer = document.getElementById('vulnerability-list');
+        const spinner = document.getElementById('spinner');
+        const fixSpinner = document.getElementById('fix-spinner'); 
+        const initialMessage = document.getElementById('initial-message');
+        const codeDisplay = document.getElementById('code-display');
+        const codeDisplayContainer = document.getElementById('code-display-container');
+        const lineNumberDisplay = document.getElementById('line-numbers');
+        const secureFixContainer = document.getElementById('secure-fix-container'); 
+        const secureFixCodeDisplay = document.getElementById('secure-fix-code-display'); 
+        
+        // --- NEW FILE ANALYSIS ELEMENTS ---
+        const requirementsFileInput = document.getElementById('requirements-file-input');
+        const analyzeFileButton = document.getElementById('analyze-file-button');
+        const fileSpinner = document.getElementById('file-spinner');
+        const fileCveResults = document.getElementById('file-cve-results');
+        const fileCveMessage = document.getElementById('file-cve-message');
+
+        // CODE IMPORT CVE ELEMENTS
+        const cveAnalysisResults = document.getElementById('cve-analysis-results');
+        const cveSpinner = document.getElementById('cve-spinner');
+        const cveInitialMessage = document.getElementById('cve-initial-message');
+        const cveAnalysisContainer = document.getElementById('cve-analysis-container');
+        
+        // Store detected issues globally after analysis
+        let detectedIssues = []; 
+        let originalCode = "";
+
+        // --- API CONFIGURATION ---
+        const apiKey = "AIzaSyBmlYju8QKehfnGUOvMuecgWdvkpI9HoPw"; 
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+        // --- PATTERN DEFINITIONS (No Changes) ---
+        const dependencyPatterns = [
+            { pattern: /^\s*import\s+xml\.etree\.ElementTree/m, name: "Insecure XML Parsing (ElementTree)", cwe: "CWE-611", severity: "Medium", color: "orange", description: "The standard library's `xml.etree.ElementTree` is vulnerable to XML External Entity (XXE) and billion laughs attacks by default. This can lead to DoS or arbitrary file reading.", mitigation: "Always use **`defusedxml.ElementTree`** instead, or apply manual patches like disabling entity resolution." },
+            { pattern: /pickle\.load\(|pickle\.loads\(|yaml\.load\((?!.*SafeLoader)/g, name: "Insecure Deserialization Risk", cwe: "CWE-502", severity: "High", color: "orange", description: "Deserializing untrusted data with `pickle` or `yaml.load` (without `SafeLoader`) can execute arbitrary code upon object reconstruction. This is a common RCE vector.", mitigation: "Do not use `pickle` or standard `yaml.load` on data from untrusted sources. Use `json` for simple data, or explicitly use **`yaml.safe_load()`** for YAML." },
+            { pattern: /requests\.(get|post|put|delete).*verify\s*=\s*False/m, name: "Insecure SSL/TLS Verification (requests)", cwe: "CWE-295", severity: "Low", color: "blue", description: "Disabling SSL/TLS certificate verification (`verify=False`) makes your application vulnerable to Man-in-the-Middle (MITM) attacks.", mitigation: "Ensure you **never disable certificate verification** (`verify=False`) when connecting to external services with sensitive data. Remove the `verify=False` argument." },
+            { pattern: /^\s*from\s+django\.utils\.safestring\s+import\s+mark_safe/m, name: "Django XSS Risk (mark_safe)", cwe: "CWE-116", severity: "Medium", color: "yellow", description: "Using `mark_safe` bypasses Django's automatic HTML escaping, introducing potential Cross-Site Scripting (XSS) vulnerabilities if the marked string contains unvalidated user input.", mitigation: "Only use `mark_safe` on strings you are absolutely certain are static or have been securely sanitized." }
+        ];
+        const securityPatterns = [
+            { pattern: /os\.system\(|subprocess\.run\(.*shell=True\)|subprocess\.call\(.*shell=True\)/g, name: "OS Command Injection Risk", cwe: "CWE-78", severity: "Critical", color: "red", description: "Executing shell commands directly using functions like `os.system()` or `subprocess` with `shell=True` is highly dangerous if the command string includes unvalidated user input.", mitigation: "Always prefer **`subprocess.run()` without `shell=True`** and pass arguments as a list. This prevents the shell from interpreting the input as a command." },
+            { pattern: /eval\(|exec\(/g, name: "Dynamic Code Execution (Code Injection)", cwe: "CWE-94", severity: "High", color: "orange", description: "Using `eval()` or `exec()` executes arbitrary Python code from a string. If this string is derived from any user input, it allows Remote Code Execution (RCE).", mitigation: "Never use `eval()` or `exec()` with untrusted data. Look for safer alternatives like **`ast.literal_eval`** for simple data or use a dedicated expression parser." },
+            { pattern: /(API_KEY\s*=|PASSWORD\s*=|SECRET_KEY\s*=|TOKEN\s*=)/gi, name: "Hardcoded Credentials Found", cwe: "CWE-798", severity: "Medium", color: "yellow", description: "A secret or sensitive credential appears to be hardcoded directly in the source file. If the code is exposed (e.g., in a public repository), the secret is compromised.", mitigation: "Store sensitive configuration values in **environment variables** (e.g., using a `.env` file and `os.getenv`)." },
+            { pattern: /import\s+tempfile\.(mktemp)/g, name: "Insecure Temporary File Creation", cwe: "CWE-377", severity: "Low", color: "blue", description: "Using `tempfile.mktemp` is insecure because it is vulnerable to race conditions (Time-of-Check to Time-of-Use).", mitigation: "Use **`tempfile.mkstemp()`** (for files) or **`tempfile.mkdtemp()`** (for directories) instead. These functions create the resource securely before returning its name." }
+        ];
+        const allPatterns = [...securityPatterns, ...dependencyPatterns];
+
+        // --- UTILITY FUNCTIONS (No Changes) ---
+        function formatMarkdown(text) {
+            let html = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            html = html.replace(/^- (.*)/gm, '<li>$1</li>');
+            if (html.includes('<li>')) {
+                html = '<ul>' + html + '</ul>';
+                html = html.replace(/<\/li>\n/g, '</li>').replace(/<ul>\n/g, '<ul>').replace(/\n<\/ul>/g, '</ul>');
+            }
+            return html;
+        }
+        const MAX_RETRIES = 3;
+        function getImportedPackages(code) {
+            const importedPackages = new Set();
+            const importRegex = /^\s*(?:import|from)\s+([a-zA-Z0-9_\.]+)/gm; 
+            let match;
+            while ((match = importRegex.exec(code)) !== null) {
+                const rootPackage = match[1].split('.')[0].trim();
+                if (rootPackage && !rootPackage.startsWith('__')) {
+                    if (!['os', 'sys', 'yaml', 'pickle', 'tempfile', 'xml', 'subprocess', 'json', 'ast', 'defusedxml'].includes(rootPackage.toLowerCase())) {
+                        importedPackages.add(rootPackage.toLowerCase());
+                    }
+                }
+            }
+            return Array.from(importedPackages);
+        }
+        function parseRequirementsFile(content) {
+            const packages = [];
+            const lines = content.split('\n');
+            const packageRegex = /^([a-zA-Z0-9_\-]+)\s*([=<>!~]+)\s*([a-zA-Z0-9\.\*]+)/; 
+            const simplePackageRegex = /^([a-zA-Z0-9_\-]+)\s*$/; 
+
+            lines.forEach(line => {
+                const match = line.trim().match(packageRegex);
+                const simpleMatch = line.trim().match(simplePackageRegex);
+                
+                if (match) {
+                    const packageName = match[1].toLowerCase();
+                    const version = match[3];
+                    packages.push(`${packageName} version ${version}`);
+                } else if (simpleMatch) {
+                     const packageName = simpleMatch[1].toLowerCase();
+                     packages.push(`${packageName} latest version`);
+                }
+            });
+            return packages;
+        }
+
+
+        // --- CORE API LOOKUP FUNCTION (CVE) - FIX IMPLEMENTED HERE ---
+
+        async function performCveLookup(packages, resultsElement, loadingSpinner) {
+            loadingSpinner.classList.remove('hidden');
+            resultsElement.innerHTML = '';
+            cveInitialMessage.classList.add('hidden');
+
+            if (packages.length === 0) {
+                resultsElement.innerHTML = `<p class="text-sm text-gray-500">No external packages found to check for CVEs.</p>`;
+                loadingSpinner.classList.add('hidden');
+                return;
+            }
+
+            const packageList = packages.join(', ');
+            
+            // **FIXED SYSTEM PROMPT/QUERY:** Simplified instructions for better search tool usage
+            const userQuery = `Find high-severity CVEs for the following Python packages and versions. Summarize the findings concisely in Markdown: ${packageList}. If no high-severity CVEs are found for a package, state that it appears secure.`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                // Removed systemInstruction to let the model use the search tool naturally
+                tools: [{ "google_search": {} }], 
+            };
+
+            let lastError = null;
+
+            for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        // Throw a specific error for bad HTTP status
+                        throw new Error(`API returned status ${response.status} (${response.statusText})`);
+                    }
+
+                    const result = await response.json();
+                    
+                    // Check for content/text directly from the model
+                    const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                    if (!text) {
+                         // If text is missing, throw a custom error to retry
+                         throw new Error(`API response missing text content.`);
+                    }
+                    
+                    resultsElement.innerHTML = `
+                        <div class="p-4 rounded-lg bg-indigo-50 border border-indigo-400 text-gray-800">
+                            <p class="font-semibold mb-2">CVE Lookup Complete for: ${packages.length} package(s)</p>
+                            <div class="prose prose-sm max-w-none text-gray-700">
+                                ${formatMarkdown(text)}
+                            </div>
+                        </div>
+                    `;
+                    loadingSpinner.classList.add('hidden');
+                    return; // Success, exit the function
+                } catch (error) {
+                    lastError = error;
+                    console.error(`Attempt ${attempt + 1} failed:`, error);
+                    // Exponential backoff
+                    const delay = Math.pow(2, attempt) * 1000;
+                    if (attempt < MAX_RETRIES - 1) {
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                }
+            }
+
+            // If all retries failed
+            resultsElement.innerHTML = `<p class="text-sm text-red-500">Error: Failed to perform CVE lookup after ${MAX_RETRIES} attempts. Last Error: ${lastError.message || lastError}.</p>`;
+            loadingSpinner.classList.add('hidden');
+        }
+
+        // --- CORE API FUNCTION (SECURE FIX) (No Changes) ---
+        async function generateSecureFix(code, issues) {
+            generateFixButton.disabled = true;
+            fixSpinner.classList.remove('hidden');
+            secureFixContainer.classList.remove('hidden');
+            secureFixCodeDisplay.innerHTML = `<p class="text-indigo-600 font-semibold">Generating secure fix. This may take a moment...</p>`;
+
+            const issueList = issues.map(i => `- ${i.name} (${i.cwe}): Lines ${[...new Set(i.matches.map(m => m.line))].join(', ')}. Mitigation: ${i.mitigation}`).join('\n');
+
+            const systemPrompt = `You are an expert Python security engineer. Your task is to refactor the provided vulnerable Python code to eliminate all the static code weaknesses (CWEs) identified below.
+                1. You MUST return ONLY the completely refactored, safest version of the Python code inside a single markdown code block (e.g., \`\`\`python ... \`\`\`).
+                2. Do not include any text, explanations, or commentary outside of the single code block.
+                3. Apply the safest possible mitigation (e.g., replace 'os.system' with 'subprocess.run' using a list, replace 'eval' with 'ast.literal_eval' or a safe alternative, and move hardcoded secrets to environment variable calls 'os.getenv()').
+                4. Maintain the original code's functionality as much as possible, only changing lines necessary for security fixes.
+            `;
+            
+            const userQuery = `Original Vulnerable Python Code:\n\n\`\`\`python\n${code}\n\`\`\`\n\nVulnerabilities to Fix:\n${issueList}\n\nProvide ONLY the fully fixed Python code in a single markdown block.`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            let fixedCodeText = "";
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`API returned status ${response.status}`);
+                }
+
+                const result = await response.json();
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text || "Error: Could not retrieve fixed code.";
+
+                const codeBlockMatch = text.match(/```python\n([\s\S]*?)```/);
+                fixedCodeText = codeBlockMatch ? codeBlockMatch[1].trim() : text;
+
+                secureFixCodeDisplay.innerHTML = `<pre class="font-mono text-sm">${fixedCodeText.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>`;
+
+            } catch (error) {
+                console.error("Secure Fix API Error:", error);
+                secureFixCodeDisplay.innerHTML = `<p class="text-sm text-red-600">Error: Failed to generate secure fix. Please try again or check your network connection.</p>`;
+            } finally {
+                generateFixButton.disabled = false;
+                fixSpinner.classList.add('hidden');
+            }
+        }
+
+        // --- UI & DISPLAY FUNCTIONS (No Changes) ---
+        function highlightCode(code, vulnerableLines) {
+            const lines = code.split('\n');
+            const linesHtml = [];
+            const lineNumberHtml = [];
+            
+            lines.forEach((line, index) => {
+                const lineNumber = index + 1;
+                const isVulnerable = vulnerableLines.has(lineNumber);
+
+                lineNumberHtml.push(`<span class="code-line">${lineNumber}</span>`);
+                
+                let lineClass = "code-line";
+                if (isVulnerable) {
+                    lineClass += " vulnerable-line";
+                }
+
+                const sanitizedLine = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                linesHtml.push(`<span class="${lineClass}">${sanitizedLine || '&nbsp;'}</span>`);
+
+            });
+
+            lineNumberDisplay.innerHTML = lineNumberHtml.join('');
+            codeDisplay.innerHTML = linesHtml.join('');
+            codeDisplayContainer.classList.remove('hidden');
+        }
+
+        function createVulnerabilityCard(issue, matches) {
+            const card = document.createElement('div');
+            let borderColorClass;
+
+            switch (issue.color) {
+                case 'red': borderColorClass = 'border-red-500 bg-red-50'; break;
+                case 'orange': borderColorClass = 'border-orange-500 bg-orange-50'; break;
+                case 'yellow': borderColorClass = 'border-yellow-500 bg-yellow-50'; break;
+                case 'blue': borderColorClass = 'border-blue-500 bg-blue-50'; break;
+                default: borderColorClass = 'border-gray-300 bg-gray-50';
+            }
+
+            card.className = `vulnerability-card p-4 rounded-lg shadow-sm ${borderColorClass}`;
+
+            let matchDetails = matches.map(m => 
+                `<p class="font-mono text-xs bg-white p-2 rounded-md shadow-inner">
+                    <span class="font-semibold text-gray-600">Line ${m.line}:</span> ${m.snippet}
+                </p>`
+            ).join('');
+
+            const cweLink = issue.cwe ? `<a href="https://cwe.mitre.org/data/definitions/${issue.cwe.split('-')[1]}.html" target="_blank" class="text-indigo-600 hover:text-indigo-800" rel="noopener noreferrer">${issue.cwe}</a>` : 'N/A';
+
+
+            card.innerHTML = `
+                <div class="flex justify-between items-center mb-2">
+                    <h3 class="text-lg font-bold text-gray-900">${issue.name}</h3>
+                    <span class="px-3 py-1 text-sm font-semibold rounded-full bg-${issue.color}-500 text-white">${issue.severity}</span>
+                </div>
+                <div class="mb-4 text-sm text-gray-700">
+                    <p class="font-medium mb-1">CWE ID: ${cweLink}</p>
+                    <p class="mb-2">${issue.description}</p>
+                    <p class="font-semibold text-gray-800">Mitigation:</p>
+                    <p class="italic text-gray-600">${issue.mitigation}</p>
+                </div>
+                <div class="mt-3 space-y-2">
+                    <p class="text-sm font-semibold text-gray-800">Code Snippets Found (Lines: ${[...new Set(matches.map(m => m.line))].join(', ')}):</p>
+                    ${matchDetails}
+                </div>
+            `;
+            return card;
+        }
+        
+        // --- RESET / BACK BUTTON LOGIC (No Changes) ---
+
+        function resetUI() {
+            codeInput.classList.remove('hidden');
+            analyzeButton.classList.remove('hidden');
+            
+            codeDisplayContainer.classList.add('hidden');
+            resetButton.classList.add('hidden');
+            generateFixButton.classList.add('hidden'); 
+            secureFixContainer.classList.add('hidden'); 
+            
+            resultsContainer.innerHTML = '';
+            initialMessage.classList.remove('hidden');
+            cveAnalysisResults.innerHTML = `<p id="cve-initial-message" class="text-gray-500 italic text-sm">Scanning dependencies for CVEs...</p>`;
+            
+            lineNumberDisplay.innerHTML = '';
+            codeDisplay.innerHTML = '';
+
+            detectedIssues = [];
+            originalCode = "";
+            cveInitialMessage.classList.remove('hidden');
+        }
+
+        resetButton.addEventListener('click', resetUI);
+        generateFixButton.addEventListener('click', () => {
+             if (detectedIssues.length > 0) {
+                generateSecureFix(originalCode, detectedIssues);
+            }
+        });
+
+
+        // --- MAIN CODE ANALYSIS WORKFLOW (Analyze Code Button) (No Changes) ---
+
+        analyzeButton.addEventListener('click', async () => {
+            const code = codeInput.value;
+            originalCode = code; 
+            detectedIssues = []; 
+            
+            analyzeButton.disabled = true;
+            spinner.classList.remove('hidden');
+            resultsContainer.innerHTML = '';
+            initialMessage.classList.add('hidden');
+            cveAnalysisResults.innerHTML = ''; 
+            cveInitialMessage.classList.remove('hidden');
+            generateFixButton.classList.add('hidden'); 
+            secureFixContainer.classList.add('hidden'); 
+
+            codeInput.classList.add('hidden');
+            
+            const vulnerableLines = new Set();
+            let issuesFound = 0;
+
+            await new Promise(resolve => setTimeout(resolve, 300)); 
+
+            allPatterns.forEach(issue => {
+                const regex = new RegExp(issue.pattern, issue.pattern.flags.includes('m') ? 'gm' : 'gim'); 
+                const lines = code.split('\n');
+                let matches = [];
+                
+                lines.forEach((line, index) => {
+                    regex.lastIndex = 0; 
+                    const lineNumber = index + 1;
+                    if (regex.test(line)) {
+                        matches.push({ line: lineNumber, snippet: line.trim() });
+                        vulnerableLines.add(lineNumber);
+                    }
+                });
+
+                if (matches.length > 0) {
+                    issuesFound++;
+                    detectedIssues.push({...issue, matches: matches}); 
+                    const card = createVulnerabilityCard(issue, matches);
+                    resultsContainer.appendChild(card);
+                }
+            });
+
+            highlightCode(code, vulnerableLines);
+
+            if (issuesFound === 0) {
+                resultsContainer.innerHTML = `
+                    <div class="p-4 rounded-lg bg-green-100 border border-green-400 text-green-800">
+                        <p class="font-semibold">Static Analysis Complete: No direct CWE patterns found in your code.</p>
+                    </div>
+                `;
+            } else {
+                 const summary = document.createElement('div');
+                 summary.className = "p-4 rounded-lg bg-red-100 border border-red-400 text-red-800 mb-6";
+                 summary.innerHTML = `<p class="font-semibold text-lg">⚠️ ${issuesFound} Static Code Weakness(es) Found. Check the highlighted lines!</p>`;
+                 resultsContainer.prepend(summary);
+                 generateFixButton.classList.remove('hidden'); 
+            }
+
+            const packages = getImportedPackages(code);
+            await performCveLookup(packages, cveAnalysisResults, cveSpinner);
+
+            analyzeButton.disabled = false;
+            spinner.classList.add('hidden');
+            analyzeButton.classList.add('hidden'); 
+            resetButton.classList.remove('hidden'); 
+        });
+
+
+        // --- FILE ANALYSIS WORKFLOW (Analyze File Button) (No Changes) ---
+
+        analyzeFileButton.addEventListener('click', () => {
+            const file = requirementsFileInput.files[0];
+            if (!file) {
+                fileCveResults.innerHTML = `<p class="text-sm text-red-500">Please select a requirements.txt file first.</p>`;
+                return;
+            }
+
+            analyzeFileButton.disabled = true;
+            fileSpinner.classList.remove('hidden');
+            fileCveResults.innerHTML = `<p class="text-sm text-indigo-600">Reading and parsing file...</p>`;
+
+            const reader = new FileReader();
+            reader.onload = async function(e) {
+                const content = e.target.result;
+                const packages = parseRequirementsFile(content);
+                
+                fileCveResults.innerHTML = `<p class="text-sm text-indigo-600">Parsed ${packages.length} package(s). Querying external CVE database...</p>`;
+
+                await performVersionedCveLookup(packages);
+            };
+
+            reader.onerror = function() {
+                fileCveResults.innerHTML = `<p class="text-sm text-red-500">Error reading file.</p>`;
+                analyzeFileButton.disabled = false;
+                fileSpinner.classList.add('hidden');
+            };
+
+            reader.readAsText(file);
+        });
+
+        async function performVersionedCveLookup(packages) {
+            await performCveLookup(packages, fileCveResults, fileSpinner);
+            
+            analyzeFileButton.disabled = false;
+            fileSpinner.classList.add('hidden');
+        }
+
+        // Default code for demonstration
+        codeInput.value = `
+import os
+import requests 
+import xml.etree.ElementTree as ET 
+import django
+import pandas as pd 
+from dotenv import load_dotenv 
+
+# CRITICAL CWE-78: Command Injection Risk
+def process_data(user_input):
+    # This is highly vulnerable
+    os.system("echo " + user_input) 
+    # Example of another common command injection risk
+    # subprocess.run("ls -l " + user_input, shell=True)
+
+# HIGH CWE-94: Code Injection Risk
+def run_dynamic_code(formula):
+    # Never use eval() with untrusted input
+    result = eval(formula)
+    return result
+
+# MEDIUM CWE-798: Hardcoded Credential
+DATABASE_PASSWORD = "my_secret_password_123" 
+# SECRET_KEY='12345'
+
+def make_request():
+    # LOW CWE-295: Example of insecure SSL verification
+    requests.get('https://example.com', verify=False) 
+
+# Example of safe method that should not be flagged (if used correctly)
+def safe_command(user_input):
+    import subprocess
+    subprocess.run(["echo", user_input])
+`;
+    </script>
+
+</body>
+</html>
